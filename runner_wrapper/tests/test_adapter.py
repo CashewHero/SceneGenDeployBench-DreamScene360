@@ -16,6 +16,7 @@ from runner_wrapper.adapter import (
     _prepare_input,
     run_job,
 )
+from runner_wrapper.server import publish_result_files
 
 
 class AdapterTests(unittest.TestCase):
@@ -130,6 +131,48 @@ class AdapterTests(unittest.TestCase):
             request["job"]["parameters"] = {"iterations": -1}
             result = run_job(request)
             self.assertEqual(result["failure"]["code"], "INVALID_INPUT")
+
+    def test_jobs_for_same_sample_publish_separate_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_dir = root / "published"
+
+            def train(command, **_kwargs):
+                source = Path(command[command.index("-s") + 1]) / "panorama.png"
+                model = Path(command[command.index("-m") + 1])
+                exported = model / "point_cloud/iteration_10000/point_cloud.ply"
+                exported.parent.mkdir(parents=True)
+                exported.write_bytes(source.read_bytes())
+
+            results = []
+            with (
+                patch("runner_wrapper.adapter.configure_weights"),
+                patch("runner_wrapper.adapter.run_logged_command", side_effect=train),
+                patch("runner_wrapper.adapter._validate_ply", return_value=100),
+            ):
+                for job_id, color in (("clean", "white"), ("darkened", "gray")):
+                    image = root / f"{job_id}.png"
+                    Image.new("RGB", (128, 64), color).save(image)
+                    workspace = root / job_id
+                    request = {
+                        "job": {
+                            "job_id": job_id,
+                            "job_type": "generation",
+                            "primary_sample": "sample",
+                            "parameters": {},
+                        },
+                        "inputs": {"data": {"sample": {"image": str(image)}}},
+                        "runtime": {"workspace_dir": str(workspace)},
+                    }
+                    result = run_job(request)
+                    self.assertEqual(result["status"], "completed")
+                    publish_result_files(result, workspace, output_dir)
+                    results.append((result, image.read_bytes()))
+
+            self.assertEqual(len(list(output_dir.iterdir())), 6)
+            for result, expected in results:
+                ply = result["output_files"]["sample"]["3dgs"]
+                self.assertEqual((output_dir / ply).read_bytes(), expected)
 
 
 if __name__ == "__main__":

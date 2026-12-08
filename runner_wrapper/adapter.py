@@ -11,6 +11,7 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from runner_wrapper.job_logging import run_logged_command, tee_job_output
 from runner_wrapper.measurements import ResourceMonitor
@@ -160,10 +161,13 @@ def run_job(request: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
     workspace = Path(request["runtime"]["workspace_dir"])
     workspace.mkdir(parents=True, exist_ok=True)
-    raw = request.get("job", {}).get("parameters")
+    job = request.get("job", {})
+    raw = job.get("parameters")
     if raw is None:
         raw = {}
-    digest = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()[:10]
+    # Different conditions for one sample publish into the same output directory.
+    job_id = job.get("job_id") or uuid4().hex
+    digest = hashlib.sha256(str(job_id).encode()).hexdigest()[:16]
     variant = f"scene-{digest}"
     log_path = workspace / f"runner-{variant}.log"
     monitor = None
